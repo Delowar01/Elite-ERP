@@ -1,59 +1,19 @@
 #!/usr/bin/env bash
 #
-# Elite ERP — restore from a backup produced by scripts/backup.sh (Stage 11 Part 8).
+# Elite ERP — restore from a backup produced by scripts/backup.sh: the Elite ERP PRODUCTION ENTRY POINT.
+# Shared-VPS isolation (3 Dec 2026): this entry FIXES its coordinator identity (erp, kind build); a caller cannot choose
+# another one. The restore itself is the shared implementation scripts/lib/restore-core.sh (the other entry point is
+# scripts/restore-po.sh). Run it only inside a coordinated erp build operation, as the application account (never root):
+#   sudo -u <application account> -H /usr/local/sbin/vps-op erp build -- bash scripts/restore.sh <dump> [<uploads>]
+# with DATABASE_URL in that account's environment (never on a command line). Outside such an operation it refuses (64):
+# the proof is /usr/local/sbin/vps-op-lockproof (a GENUINE coordinator ancestor holds the erp build locks). The
+# coordinator's identity map lets only that environment's application account (and root) take erp locks.
 #
-# Restores a pg_dump into a TARGET database and re-applies the immutable-audit
-# triggers afterwards.
-#
-# The optional second argument untars a LEGACY LOCAL uploads archive. It has no
-# ability to recover Vercel Blob objects, and scripts/backup.sh does not produce
-# an archive of them — so on the current deployment there is nothing to pass and
-# a database-only restore leaves every uploaded file a broken link. See
-# docs/security/backup-dr.md, "Restoring", before assuming otherwise.
-#
-# Required env:
-#   DATABASE_URL      target postgres connection string (empty DB + app role ready)
-# Args:
-#   $1   path to the .dump (or .dump.gpg) file
-#   $2   optional path to the uploads .tar.gz (or .tar.gz.gpg)
-#
-# Usage: DATABASE_URL=... ./scripts/restore.sh backups/elite-erp-db-<ts>.dump [backups/elite-erp-uploads-<ts>.tar.gz]
+# Required env:   DATABASE_URL  target postgres connection string (empty DB + app role ready)
+# Args:           $1 the .dump (or .dump.gpg) file; $2 optional legacy uploads .tar.gz (or .tar.gz.gpg)
 set -euo pipefail
-
-DATABASE_URL="${DATABASE_URL:?DATABASE_URL is required}"
-db_arg="${1:?path to the database dump is required}"
-uploads_arg="${2:-}"
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-tmp_files=()
-cleanup() { for f in "${tmp_files[@]:-}"; do [ -n "$f" ] && rm -f "$f"; done; }
-trap cleanup EXIT
-
-decrypt_if_needed() {
-  local src="$1"
-  if [[ "$src" == *.gpg ]]; then
-    local out="${src%.gpg}"
-    echo "[restore] decrypting $src" >&2
-    gpg --yes --batch --decrypt "$src" > "$out"
-    tmp_files+=("$out")
-    echo "$out"
-  else
-    echo "$src"
-  fi
-}
-
-db_file="$(decrypt_if_needed "$db_arg")"
-
-echo "[restore] restoring database from $db_file"
-pg_restore --no-owner --no-privileges --clean --if-exists -d "$DATABASE_URL" "$db_file"
-
-if [ -n "$uploads_arg" ]; then
-  uploads_file="$(decrypt_if_needed "$uploads_arg")"
-  echo "[restore] restoring uploads from $uploads_file"
-  tar -xzf "$uploads_file" -C "$(dirname "$script_dir")"
-fi
-
-echo "[restore] re-applying immutable-audit triggers"
-psql "$DATABASE_URL" -f "$script_dir/../drizzle/immutable_audit.sql"
-
-echo "[restore] done. Verify: AUTH_SECRET + FIELD_ENCRYPTION_KEYS match the source,"
-echo "         then start the app and confirm login + a field-decryption check."
+readonly RESTORE_IDENTITY=erp
+[ "$(id -u)" -ne 0 ] || { echo "restore: refusing to run as root (this file is writable by the application account); run it as the application account" >&2; exit 64; }
+/usr/local/sbin/vps-op-lockproof "$RESTORE_IDENTITY" build 2> /dev/null ||
+  { echo "restore: not inside a coordinated $RESTORE_IDENTITY build operation; run: vps-op $RESTORE_IDENTITY build -- bash $0 <dump> [<uploads>]" >&2; exit 64; }
+exec /bin/bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/restore-core.sh" "$@"

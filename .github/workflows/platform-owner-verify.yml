@@ -19,6 +19,14 @@ env:
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
+  restore-isolation-static:
+    name: Restore entry points (shared-VPS isolation; static, public-safe)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore entry points fix their identity and refuse uncoordinated or root runs
+        run: bash ops/vps-isolation/restore-entries-test.sh
+
   verify:
     name: ${{ matrix.group }} (${{ matrix.tree }})
     runs-on: ubuntu-24.04

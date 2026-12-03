@@ -1,0 +1,4 @@
+# Shell scripts and the shared-VPS isolation files are LF everywhere, including Windows checkouts: guard v2.1
+# identities are SHA-256 values of exact bytes, and the scripts run on Linux.
+*.sh text eol=lf
+ops/** text eol=lf
