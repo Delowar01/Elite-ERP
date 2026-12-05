@@ -22,8 +22,15 @@ sockets() {
   for s in "$RUN_DIR/admin.sock" "$RUN_DIR/customer.sock"; do
     if [ "$(stat -c '%a %U:%G' "$s")" = "660 root:$NGINX_GROUP" ]; then ok "$s is 0660 root:$NGINX_GROUP"; else no "$s is $(stat -c '%a %U:%G' "$s")"; fi
     for u in nobody "$APP_USER"; do if can_open "$u" "$s"; then no "$u can open $s"; else ok "$u cannot open $s"; fi; done
+    if [ "$NGINX_GROUP" != root ] && id -u "$NGINX_GROUP" > /dev/null 2>&1; then if can_open "$NGINX_GROUP" "$s"; then ok "$NGINX_GROUP can open $s"; else no "$NGINX_GROUP cannot open $s"; fi; fi
   done
   if [ "$(stat -c '%a %U:%G' "$RUN_DIR")" = "750 root:$NGINX_GROUP" ]; then ok "$RUN_DIR is 0750 root:$NGINX_GROUP"; else no "$RUN_DIR is $(stat -c '%a %U:%G' "$RUN_DIR")"; fi
+  # kit-2r1n (#26): any member of <NGINX_GROUP> could open the sockets directly, past nginx (Basic Auth, X-Forwarded-Host)
+  local gl gid po
+  gl="$(getent group "$NGINX_GROUP" || true)"; gid="$(cut -d: -f3 <<< "$gl")"
+  if [ -n "$gl" ] && [ -z "$(cut -d: -f4 <<< "$gl")" ]; then ok "group $NGINX_GROUP has no extra members"; else no "group $NGINX_GROUP: ${gl:-absent} (extra members, or no such group)"; fi
+  po="$(awk -F: -v g="$gid" -v n="$NGINX_GROUP" '$4 == g && $1 != n {print $1}' /etc/passwd | tr '\n' ' ')"
+  if [ -n "$gid" ] && [ -z "$po" ]; then ok "no other account has $NGINX_GROUP as its primary group"; else no "accounts with primary group $NGINX_GROUP: ${po:-unknown group}"; fi
   # root can open any socket whatever its mode: the mode protects against every NON-root identity only
   w="$(ps -o user=,group= --ppid "$(master)" | sort -u | tr -s ' ' | tr '\n' ';')"
   echo "INFO  site nginx worker identity: $w (recorded at S0; never changed by the kit)"
