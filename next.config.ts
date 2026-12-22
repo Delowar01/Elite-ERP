@@ -36,7 +36,10 @@ const nextConfig: NextConfig = {
   // external — never bundled into the server build. chromium-min downloads the browser at runtime,
   // so there is no binary for the bundler to trace (which is exactly why the bundled variant failed
   // on Vercel with "libnss3.so: cannot open shared object file").
-  serverExternalPackages: ["puppeteer-core", "@sparticuz/chromium-min"],
+  // exceljs stays external too: the patched unzipper it loads (>= 0.12.5, GHSA-2756-j7rr-9464) has an optional
+  // S3 helper whose lazy require('@aws-sdk/client-s3') the bundler cannot resolve. Node loads exceljs from
+  // node_modules at runtime and never reaches that helper (exceljs only calls unzipper.Parse).
+  serverExternalPackages: ["puppeteer-core", "@sparticuz/chromium-min", "exceljs"],
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
