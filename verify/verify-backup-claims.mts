@@ -21,7 +21,7 @@
  * "uploads/ is the file backup" must not come back.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -148,10 +148,19 @@ function runBackup(env: Record<string, string>): { code: number; out: string; fi
 
   // Strip the leading "#" of each comment line before collapsing, or a phrase that wraps across
   // two comment lines reads as "no # ability" and no sensible regex matches it.
-  const rs = readFileSync("scripts/restore.sh", "utf8")
+  const flatComments = (path: string) => readFileSync(path, "utf8")
     .split("\n").map((l) => l.replace(/^\s*#\s?/, "")).join(" ").replace(/\s+/g, " ");
+  // The shared-VPS isolation split made scripts/restore.sh (and scripts/restore-po.sh) thin entry points that exec the
+  // shared implementation scripts/lib/restore-core.sh; the header stating this limitation moved there with the code.
+  // So the claim is read from the file that performs the restore: the core when every entry point delegates to it.
+  const delegatesToCore = (path: string) =>
+    /^exec \/bin\/bash .*\/lib\/restore-core\.sh" "\$@"$/m.test(readFileSync(path, "utf8"));
+  const split = existsSync("scripts/lib/restore-core.sh");
+  const entriesDelegate = split && ["scripts/restore.sh", "scripts/restore-po.sh"].every((p) => existsSync(p) && delegatesToCore(p));
+  const rs = flatComments(entriesDelegate ? "scripts/lib/restore-core.sh" : "scripts/restore.sh");
   check("restore.sh's header says it cannot recover blob objects",
-    /no\s*ability to recover Vercel Blob objects/i.test(rs));
+    /no\s*ability to recover Vercel Blob objects/i.test(rs),
+    split ? (entriesDelegate ? "read from scripts/lib/restore-core.sh (both entry points delegate to it)" : "a restore entry point does NOT delegate to the core") : "");
 }
 
 const failed = results.filter(([ok]) => !ok);
